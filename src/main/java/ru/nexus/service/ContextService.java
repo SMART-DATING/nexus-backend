@@ -70,19 +70,17 @@ public class ContextService {
       title.length() > 60 ||
       content.length() < 20 ||
       content.length() > 6000
-    ) throw NexusService.fail(
+    ) throw ServiceErrors.fail(
       400,
       "Заголовок: 1–60 символов, рассказ: 20–6000 символов"
     );
     PrivateContext c =
       contextId == null ? new PrivateContext() : owned(userId, contextId);
     double[] vector = encoder.encode(content);
-    users
-      .lockById(userId)
-      .orElseThrow(() -> NexusService.fail(404, "Пользователь не найден"));
+    users.lock(userId);
     if (
       contextId == null && contexts.countByUserId(userId) >= 12
-    ) throw NexusService.fail(409, "Можно сохранить до 12 личных рассказов");
+    ) throw ServiceErrors.fail(409, "Можно сохранить до 12 личных рассказов");
     c.userId = userId;
     c.title = title;
     c.content = content;
@@ -99,8 +97,8 @@ public class ContextService {
   private PrivateContext owned(Long userId, Long id) {
     var c = contexts
       .findById(id)
-      .orElseThrow(() -> NexusService.fail(404, "Рассказ не найден"));
-    if (!c.userId.equals(userId)) throw NexusService.fail(
+      .orElseThrow(() -> ServiceErrors.fail(404, "Рассказ не найден"));
+    if (!c.userId.equals(userId)) throw ServiceErrors.fail(
       403,
       "Это личный рассказ другого пользователя"
     );
@@ -108,7 +106,7 @@ public class ContextService {
   }
 
   public void delete(Long userId, Long id) {
-    users.lockById(userId).orElseThrow();
+    users.lock(userId);
     contexts.delete(owned(userId, id));
   }
 
@@ -123,10 +121,6 @@ public class ContextService {
   public int characterCount(Long userId) {
     return contexts.findByUserIdOrderByIdAsc(userId).stream()
       .mapToInt(c -> c.content.strip().length()).sum();
-  }
-
-  public double[] vector(Long userId) {
-    return vector(contexts.findByUserIdOrderByIdAsc(userId));
   }
 
   public Map<Long, List<PrivateContext>> groupedContexts() {

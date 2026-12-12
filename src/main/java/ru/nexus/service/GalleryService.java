@@ -1,8 +1,7 @@
 package ru.nexus.service;
 
-import java.time.Instant;
+import lombok.RequiredArgsConstructor;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,6 +10,7 @@ import ru.nexus.entity.*;
 import ru.nexus.repository.*;
 
 @Service
+@RequiredArgsConstructor
 @Transactional
 public class GalleryService {
 
@@ -19,35 +19,14 @@ public class GalleryService {
   private final PairMatchRepository matches;
   private final BlockService blocks;
 
-  private record Grant(
-    Long viewer,
-    Long photo,
-    String version,
-    Instant expires
-  ) {}
-
-  private final Map<String, Grant> grants = new ConcurrentHashMap<>();
-  private final Map<String, String> current = new ConcurrentHashMap<>();
-  private final java.security.SecureRandom random = new java.security.SecureRandom();
-
-  public GalleryService(
-    ProfilePhotoRepository photos,
-    UserAccountRepository users,
-    PairMatchRepository matches,
-    BlockService blocks
-  ) {
-    this.photos = photos;
-    this.users = users;
-    this.matches = matches;
-    this.blocks = blocks;
-  }
+  private final PhotoTickets tickets;
 
   public boolean canView(Long target, Long viewer) {
     if (target.equals(viewer)) return true;
     if (blocks.blocked(target, viewer)) return false;
     var user = users
       .findById(target)
-      .orElseThrow(() -> NexusService.fail(404, "Анкета недоступна"));
+      .orElseThrow(() -> ServiceErrors.fail(404, "Анкета недоступна"));
     if (!Boolean.TRUE.equals(user.discoveryHidden)) return true;
     return (
       viewer != null &&
@@ -63,7 +42,7 @@ public class GalleryService {
   public void migrate(Long userId) {
     var existing = users.findGalleryStates(List.of(userId)).stream().findFirst().orElseThrow();
     if (Boolean.TRUE.equals(existing.getGalleryMigrated())) return;
-    var user = users.lockById(userId).orElseThrow();
+    var user = users.lock(userId);
     if (Boolean.TRUE.equals(user.galleryMigrated)) return;
     if (photos.countByUserId(userId) == 0) {
       if (user.avatarImage != null) {
@@ -100,7 +79,7 @@ public class GalleryService {
   }
 
   public Map<String, Object> view(Long target, Long viewer) {
-    if (!canView(target, viewer)) throw NexusService.fail(
+    if (!canView(target, viewer)) throw ServiceErrors.fail(
       404,
       "Анкета недоступна"
     );
@@ -109,6 +88,10 @@ public class GalleryService {
     var all = photos.findMetadata(List.of(target));
     int allowance =
       viewer == null ? 0 : target.equals(viewer) ? 6 : count(viewer);
+    return describe(viewer, all, allowance);
+  }
+
+  private Map<String, Object> describe(Long viewer, List<ProfilePhotoRepository.Metadata> all, int allowance) {
     var visible = all
       .stream()
       .limit(allowance)
@@ -119,7 +102,7 @@ public class GalleryService {
           "position",
           p.getPosition(),
           "url",
-          "/api/v1/photos/" + p.getId() + "?access=" + grant(viewer, p)
+          "/api/v1/photos/" + p.getId() + "?access=" + tickets.grant(viewer, p)
         )
       )
       .toList();
@@ -144,57 +127,23 @@ public class GalleryService {
     Map<Long, Map<String, Object>> result = new HashMap<>();
     for (var id : targets) {
       var all = grouped.getOrDefault(id, List.of());
-      var visible = all.stream().limit(allowance).map(p -> Map.<String, Object>of(
-        "id", p.getId(), "position", p.getPosition(), "url", "/api/v1/photos/"+p.getId()+"?access="+grant(viewer,p)
-      )).toList();
-      result.put(id, Map.of("photos", visible, "photoCount", all.size(), "photoAllowance", allowance));
+      result.put(id, describe(viewer, all, allowance));
     }
     return result;
-  }
-
-  private synchronized String grant(Long viewer, ProfilePhotoRepository.Metadata p) {
-    var now = Instant.now();
-    if (grants.size() > 10000) {
-      grants.entrySet().removeIf(e -> e.getValue().expires().isBefore(now));
-      current.entrySet().removeIf(e -> !grants.containsKey(e.getValue()));
-    }
-    String key = viewer + ":" + p.getId() + ":" + p.getVersion();
-    String token = current.get(key);
-    var old = token == null ? null : grants.get(token);
-    if (old != null && old.expires().isAfter(now.plusSeconds(30))) return token;
-    byte[] random = new byte[32];
-    this.random.nextBytes(random);
-    token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-    grants.put(token, new Grant(viewer, p.getId(), p.getVersion(), now.plusSeconds(900)));
-    current.put(key, token);
-    return token;
-  }
-
-  public void revoke(Long viewer) {
-    grants.entrySet().removeIf(e -> e.getValue().viewer().equals(viewer));
-    current.entrySet().removeIf(e -> !grants.containsKey(e.getValue()));
   }
 
   public record Image(byte[] bytes, String type) {}
 
   public Image image(Long photoId, String access) {
-    var g = access == null ? null : grants.get(access);
-    if (
-      g == null ||
-      !g.photo().equals(photoId) ||
-      g.expires().isBefore(Instant.now())
-    ) throw NexusService.fail(
-      403,
-      "Откройте анкету заново, чтобы посмотреть фото"
-    );
+    var g = tickets.require(photoId, access);
     var p = photos
       .findById(photoId)
-      .orElseThrow(() -> NexusService.fail(404, "Фото не найдено"));
-    if (!canView(p.userId, g.viewer())) throw NexusService.fail(
+      .orElseThrow(() -> ServiceErrors.fail(404, "Фото не найдено"));
+    if (!canView(p.userId, g.viewer())) throw ServiceErrors.fail(
       403,
       "Анкета скрыта"
     );
-    if (!p.version.equals(g.version())) throw NexusService.fail(
+    if (!p.version.equals(g.version())) throw ServiceErrors.fail(
       403,
       "Фото обновилось. Откройте анкету заново"
     );
@@ -205,7 +154,7 @@ public class GalleryService {
         .stream()
         .limit(allowance)
         .anyMatch(x -> x.getId().equals(photoId));
-      if (!allowed) throw NexusService.fail(
+      if (!allowed) throw ServiceErrors.fail(
         403,
         "Загрузите больше своих фото, чтобы увидеть это фото"
       );
@@ -224,16 +173,16 @@ public class GalleryService {
       .findMetadata(List.of(userId))
       .stream()
       .findFirst()
-      .orElseThrow(() -> NexusService.fail(404, "Фото пока нет"))
+      .orElseThrow(() -> ServiceErrors.fail(404, "Фото пока нет"))
       .getId();
   }
 
   public void add(Long userId, MultipartFile file) {
     byte[] image = AvatarImages.normalize(file);
     migrate(userId);
-    users.lockById(userId).orElseThrow();
+    users.lock(userId);
     var list = photos.findByUserIdOrderByPositionAscIdAsc(userId);
-    if (list.size() >= 6) throw NexusService.fail(
+    if (list.size() >= 6) throw ServiceErrors.fail(
       409,
       "Можно загрузить не больше 6 фото"
     );
@@ -244,7 +193,7 @@ public class GalleryService {
 
   public void replace(Long userId, Long photoId, MultipartFile file) {
     byte[] image = AvatarImages.normalize(file);
-    users.lockById(userId).orElseThrow();
+    users.lock(userId);
     var p = owned(userId, photoId);
     p.image = image;
     p.demoResource = null;
@@ -260,7 +209,7 @@ public class GalleryService {
   }
 
   public void delete(Long userId, Long photoId) {
-    users.lockById(userId).orElseThrow();
+    users.lock(userId);
     photos.delete(owned(userId, photoId));
     photos.flush();
     var list = photos.findByUserIdOrderByPositionAscIdAsc(userId);
@@ -270,8 +219,8 @@ public class GalleryService {
   private ProfilePhoto owned(Long userId, Long photoId) {
     var p = photos
       .findById(photoId)
-      .orElseThrow(() -> NexusService.fail(404, "Фото не найдено"));
-    if (!p.userId.equals(userId)) throw NexusService.fail(
+      .orElseThrow(() -> ServiceErrors.fail(404, "Фото не найдено"));
+    if (!p.userId.equals(userId)) throw ServiceErrors.fail(
       403,
       "Нельзя изменять чужое фото"
     );
@@ -279,7 +228,7 @@ public class GalleryService {
   }
 
   public void reorder(Long userId, List<Long> ids) {
-    users.lockById(userId).orElseThrow();
+    users.lock(userId);
     var list = photos.findByUserIdOrderByPositionAscIdAsc(userId);
     if (
       ids.size() != list.size() ||
@@ -292,7 +241,7 @@ public class GalleryService {
             .toList()
         )
       )
-    ) throw NexusService.fail(400, "Укажите все свои фото ровно один раз");
+    ) throw ServiceErrors.fail(400, "Укажите все свои фото ровно один раз");
     for (var p : list) p.position = ids.indexOf(p.id);
     photos.flush();
   }

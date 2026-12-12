@@ -11,7 +11,7 @@ import ru.nexus.repository.*;
 @Transactional
 public class DataExportService {
 
-  private final NexusService nexus;
+  private final ProfileService profiles;
   private final ContextService contexts;
   private final ProfilePhotoRepository photos;
   private final ReactionRepository reactions;
@@ -20,7 +20,7 @@ public class DataExportService {
   private final ChatPreferenceRepository chatPreferences;
 
   public DataExportService(
-    NexusService nexus,
+    ProfileService profiles,
     ContextService contexts,
     ProfilePhotoRepository photos,
     ReactionRepository reactions,
@@ -28,7 +28,7 @@ public class DataExportService {
     BlockService blocks,
     ChatPreferenceRepository chatPreferences
   ) {
-    this.nexus = nexus;
+    this.profiles = profiles;
     this.contexts = contexts;
     this.photos = photos;
     this.reactions = reactions;
@@ -38,7 +38,7 @@ public class DataExportService {
   }
 
   public Map<String, Object> export(Long id) {
-    var account = new LinkedHashMap<>(nexus.me(id));
+    var account = new LinkedHashMap<>(profiles.me(id));
     @SuppressWarnings("unchecked")
     var profile = new LinkedHashMap<>(
       (Map<String, Object>) account.get("profile")

@@ -10,9 +10,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestExecutionListeners;
 import org.springframework.test.context.support.DependencyInjectionTestExecutionListener;
 import ru.nexus.config.CatalogueData;
-import ru.nexus.dto.Requests.Credentials;
+import ru.nexus.dto.Credentials;
 import ru.nexus.repository.*;
-import ru.nexus.service.NexusService;
+import ru.nexus.service.*;
 
 @SpringBootTest(
   properties = {
@@ -30,7 +30,9 @@ class LegacyMigrationTest {
   JdbcTemplate jdbc;
 
   @Autowired
-  NexusService service;
+  ProfileService service;
+
+  @Autowired AuthService auth;
 
   @Autowired
   UserAccountRepository users;
@@ -46,10 +48,7 @@ class LegacyMigrationTest {
 
   @Test
   void importsLegacyInterestsAndPreferencesWithoutLosingAccounts() {
-    service.authenticate(
-      new Credentials("legacy@example.com", "Password123!"),
-      true
-    );
+    auth.register(new Credentials("legacy@example.com", "Password123!"));
     long id = users.findByEmail("legacy@example.com").orElseThrow().id;
     preferences.deleteAll();
     jdbc.execute("alter table users add column min_age integer default 25");

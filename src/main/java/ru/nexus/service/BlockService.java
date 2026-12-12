@@ -26,15 +26,9 @@ public class BlockService {
     return result;
   }
 
-  // Reactions, blocking and sending acquire the same two locks in this order.
-  public void lockPair(Long actor, Long target) {
-    users.lockById(Math.min(actor, target)).orElseThrow(() -> NexusService.fail(404, "Пользователь не найден"));
-    users.lockById(Math.max(actor, target)).orElseThrow(() -> NexusService.fail(404, "Пользователь не найден"));
-  }
-
   public Map<String, Boolean> set(Long actor, Long target, boolean enabled) {
-    if (actor.equals(target)) throw NexusService.fail(400, "Нельзя заблокировать себя");
-    lockPair(actor, target);
+    if (actor.equals(target)) throw ServiceErrors.fail(400, "Нельзя заблокировать себя");
+    users.lockPair(actor, target);
     var existing = blocks.findByActorIdAndTargetId(actor, target);
     if (enabled && existing.isEmpty()) {
       var block = new UserBlock(); block.actorId = actor; block.targetId = target;

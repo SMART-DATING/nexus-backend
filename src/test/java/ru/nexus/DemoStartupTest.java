@@ -11,9 +11,9 @@ import org.springframework.test.context.TestExecutionListeners;
 import org.springframework.test.context.support.DependencyInjectionTestExecutionListener;
 import ru.nexus.config.CatalogueData;
 import ru.nexus.config.DemoData;
-import ru.nexus.dto.Requests.*;
+import ru.nexus.dto.*;
 import ru.nexus.repository.*;
-import ru.nexus.service.NexusService;
+import ru.nexus.service.*;
 
 @SpringBootTest(
   properties = {
@@ -38,7 +38,11 @@ class DemoStartupTest {
   PreferenceRepository preferences;
 
   @Autowired
-  NexusService service;
+  ProfileService service;
+
+  @Autowired ru.nexus.service.discovery.RecommendationService recommendations;
+
+  @Autowired AuthService auth;
 
   @Autowired
   ru.nexus.service.DataExportService dataExport;
@@ -65,11 +69,11 @@ class DemoStartupTest {
     for (var user : users.findAll()) {
       assertTrue(service.profileComplete(user.id), user.email);
       assertTrue(user.avatarKey.matches("demo-(0[1-9]|1[0-4])"), user.email);
-      assertFalse(service.profile(user.id, false).containsKey("avatarUrl"));
-      assertEquals(6, service.profile(user.id, true).get("photoCount"));
+      assertFalse(service.profileFor(user.id, null).containsKey("avatarUrl"));
+      assertEquals(6, service.profileFor(user.id, user.id).get("photoCount"));
       assertTrue(
         service
-          .profile(user.id, true)
+          .profileFor(user.id, user.id)
           .get("avatarUrl")
           .toString()
           .startsWith("/api/v1/photos/")
@@ -88,7 +92,7 @@ class DemoStartupTest {
     catalogue.run();
     assertEquals(1, users.count());
     assertEquals(Interests.ALL.size(), interests.count());
-    var band = service.recommend(users.findByEmail("demo@nexus.local").orElseThrow().id, 20);
+    var band = recommendations.recommend(users.findByEmail("demo@nexus.local").orElseThrow().id, 20);
     assertTrue(band.isEmpty());
 
 
@@ -109,13 +113,10 @@ class DemoStartupTest {
     );
     alex.avatarKey = null;
     users.saveAndFlush(alex);
-    var editedProfile = service.profile(alex.id, true);
-    service.authenticate(
-      new Credentials("ordinary@test.local", "Password123!"),
-      true
-    );
+    var editedProfile = service.profileFor(alex.id, alex.id);
+    auth.register(new Credentials("ordinary@test.local", "Password123!"));
     demo.run();
-    var profileAfterRestart = service.profile(alex.id, true);
+    var profileAfterRestart = service.profileFor(alex.id, alex.id);
     assertEquals(
       editedProfile.get("properties"),
       profileAfterRestart.get("properties")

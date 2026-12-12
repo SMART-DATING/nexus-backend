@@ -3,7 +3,6 @@ package ru.nexus.service;
 import ai.onnxruntime.*;
 import jakarta.annotation.*;
 import java.nio.file.*;
-import java.text.Normalizer;
 import java.util.*;
 import java.util.stream.LongStream;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,7 +15,7 @@ public class SemanticEncoder {
   public static final String VERSION =
     "rubert-tiny2:5e6f7f225ff590999fc409e3e747c382d79d94b5:cls:256";
   private final Path directory;
-  private final Map<String, Integer> vocabulary = new HashMap<>();
+  private WordPieceTokenizer tokenizer;
   private OrtEnvironment environment;
   private OrtSession session;
 
@@ -40,7 +39,7 @@ public class SemanticEncoder {
     }
     try {
       var words = Files.readAllLines(directory.resolve("vocab.txt"));
-      for (int i = 0; i < words.size(); i++) vocabulary.put(words.get(i), i);
+      tokenizer = new WordPieceTokenizer(words);
       environment = OrtEnvironment.getEnvironment();
       try (var options = new OrtSession.SessionOptions()) {
         options.setIntraOpNumThreads(2);
@@ -67,91 +66,16 @@ public class SemanticEncoder {
   }
 
   public List<Long> tokenize(String text) {
-    var clean = new StringBuilder();
-    Normalizer.normalize(text, Normalizer.Form.NFC)
-      .codePoints()
-      .forEach(cp -> {
-        if (
-          Character.isWhitespace(cp) || Character.isSpaceChar(cp)
-        ) clean.append(' ');
-        else if (
-          Character.getType(cp) == Character.CONTROL ||
-          Character.getType(cp) == Character.FORMAT ||
-          cp == 0 ||
-          cp == 0xfffd
-        ) {
-        } else if (punctuation(cp) || chinese(cp)) clean
-          .append(' ')
-          .appendCodePoint(cp)
-          .append(' ');
-        else clean.appendCodePoint(cp);
-      });
-    List<Long> result = new ArrayList<>();
-    for (String word : clean.toString().trim().split(" +")) {
-      if (word.isEmpty()) continue;
-      if (word.codePointCount(0, word.length()) > 100) {
-        result.add((long) vocabulary.get("[UNK]"));
-        continue;
-      }
-      List<Long> pieces = new ArrayList<>();
-      int start = 0;
-      boolean unknown = false;
-      while (start < word.length()) {
-        int end = word.length();
-        Integer found = null;
-        while (end > start) {
-          found = vocabulary.get(
-            (start == 0 ? "" : "##") + word.substring(start, end)
-          );
-          if (found != null) break;
-          end = word.offsetByCodePoints(end, -1);
-        }
-        if (found == null) {
-          unknown = true;
-          break;
-        }
-        pieces.add(found.longValue());
-        start = end;
-      }
-      if (unknown) result.add((long) vocabulary.get("[UNK]"));
-      else result.addAll(pieces);
-    }
-    return result;
-  }
-
-  private static boolean punctuation(int cp) {
-    int t = Character.getType(cp);
-    return (
-      (cp >= 33 && cp <= 47) ||
-      (cp >= 58 && cp <= 64) ||
-      (cp >= 91 && cp <= 96) ||
-      (cp >= 123 && cp <= 126) ||
-      t == Character.CONNECTOR_PUNCTUATION ||
-      t == Character.DASH_PUNCTUATION ||
-      t == Character.START_PUNCTUATION ||
-      t == Character.END_PUNCTUATION ||
-      t == Character.INITIAL_QUOTE_PUNCTUATION ||
-      t == Character.FINAL_QUOTE_PUNCTUATION ||
-      t == Character.OTHER_PUNCTUATION
-    );
-  }
-
-  private static boolean chinese(int cp) {
-    return (
-      (cp >= 0x4e00 && cp <= 0x9fff) ||
-      (cp >= 0x3400 && cp <= 0x4dbf) ||
-      (cp >= 0x20000 && cp <= 0x2fa1f) ||
-      (cp >= 0xf900 && cp <= 0xfaff)
-    );
+    return tokenizer.tokenize(text);
   }
 
   public synchronized double[] encode(String text) {
-    if (!available()) throw NexusService.fail(
+    if (!available()) throw ServiceErrors.fail(
       503,
       "Модель подбора ещё не установлена. Запустите установку модели по инструкции."
     );
     var tokens = tokenize(text);
-    if (tokens.isEmpty()) throw NexusService.fail(
+    if (tokens.isEmpty()) throw ServiceErrors.fail(
       400,
       "Добавьте содержательный текст о себе"
     );
@@ -160,8 +84,8 @@ public class SemanticEncoder {
       for (int start = 0; start < tokens.size(); start += 254) {
         int count = Math.min(254, tokens.size() - start);
         long[][] ids = new long[1][count + 2];
-        ids[0][0] = vocabulary.get("[CLS]");
-        ids[0][count + 1] = vocabulary.get("[SEP]");
+        ids[0][0] = tokenizer.id("[CLS]");
+        ids[0][count + 1] = tokenizer.id("[SEP]");
         for (int i = 0; i < count; i++) ids[0][i + 1] = tokens.get(start + i);
         long[][] mask = {
             LongStream.range(0, count + 2)

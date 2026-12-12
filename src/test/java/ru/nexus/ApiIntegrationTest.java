@@ -216,7 +216,7 @@ class ApiIntegrationTest {
     for (int i = 0; i < accounts.size(); i++) {
       var account = accounts.get(i);
       fill(account, "Tier " + i);
-      call("PUT", "/profiles/me", account.token, profile("Tier " + i, java.time.LocalDate.now().minusYears(87).toString()), 200);
+      call("PUT", "/profiles/me", account.token, withoutInterests(profile("Tier " + i, java.time.LocalDate.now().minusYears(87).toString())), 200);
       var context = privateContexts.findByUserIdOrderByIdAsc(account.id).getFirst();
       // Fixed encoder outputs isolate queue policy from model quality.
       double[] vector = new double[312];
@@ -295,7 +295,9 @@ class ApiIntegrationTest {
     for (int i = 0; i < page.size(); i++) {
       var account = expected.get(i);
       assertEquals(account.id, page.get(i).path("userId").asLong());
-      assertEquals(scores[accounts.indexOf(account)], page.get(i).path("compatibilityScore").asDouble(), 1e-8);
+      double semantic = scores[accounts.indexOf(account)];
+      assertEquals(semantic, page.get(i).path("storyScore").asDouble(), 1e-8);
+      assertEquals((1 + semantic) / 2, page.get(i).path("compatibilityScore").asDouble(), 1e-8);
       assertFalse(page.get(i).path("properties").toString().contains("city")); // Hidden city still stays hidden.
     }
     assertEquals(localHigh.id, call("GET", "/recommendations?limit=1", owner.token, null, 200).path("items").get(0).path("userId").asLong());
@@ -448,6 +450,48 @@ class ApiIntegrationTest {
       "interests",
       List.of("Музыка", "Кофе")
     );
+  }
+
+  private Map<String, Object> withoutInterests(Map<String, Object> profile) {
+    var copy = new HashMap<>(profile);
+    copy.put("interests", List.of());
+    return copy;
+  }
+
+  @Test
+  void publicInterestsChangeRankingWithoutReencodingStories() throws Exception {
+    var owner = register("mix-owner");
+    var sameText = register("mix-text");
+    var shared = register("mix-shared");
+    var birth = java.time.LocalDate.now().minusYears(94).toString();
+    var accounts = List.of(owner, sameText, shared);
+    for (var account : accounts) {
+      fill(account, "Mix");
+      var profile = new HashMap<>(profile("Mix", birth));
+      if (account == sameText) profile.put("interests", List.of("Книги"));
+      call("PUT", "/profiles/me", account.token, profile, 200);
+      var story = privateContexts.findByUserIdOrderByIdAsc(account.id).getFirst();
+      story.embedding = account == shared ? "[0.6,0.8]" : "[1,0]";
+      privateContexts.saveAndFlush(story);
+    }
+    call("PUT", "/preferences/me", owner.token, Map.of("minAge", 94, "maxAge", 94), 200);
+    var items = call("GET", "/recommendations", owner.token, null, 200).path("items");
+    assertEquals(2, items.size());
+    var first = items.get(0);
+    assertEquals(shared.id, first.path("userId").asLong());
+    assertEquals("hybrid", first.path("matchingBasis").asText());
+    assertEquals(1, first.path("interestScore").asDouble());
+    assertEquals(.6, first.path("storyScore").asDouble(), 1e-8);
+    assertEquals(.8, first.path("compatibilityScore").asDouble(), 1e-8);
+    assertEquals(.5, items.get(1).path("compatibilityScore").asDouble());
+    assertEquals(2, first.path("commonInterests").size());
+    assertFalse(first.has("stories"));
+    call("PUT", "/profiles/me", owner.token, withoutInterests(profile("Mix", birth)), 200);
+    var result = call("POST", "/recommendations/next", owner.token, null, 200).path("items").get(0);
+    assertEquals(sameText.id, result.path("userId").asLong());
+    assertEquals("semantic", result.path("matchingBasis").asText());
+    assertTrue(result.path("interestScore").isNull());
+    assertEquals(1, result.path("compatibilityScore").asDouble());
   }
 
   void fill(Account a, String name) throws Exception {

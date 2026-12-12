@@ -34,4 +34,19 @@ public interface UserAccountRepository
   java.util.Optional<UserAccount> lockById(
     @org.springframework.data.repository.query.Param("id") Long id
   );
+
+  default UserAccount require(Long id) {
+    return findById(id).orElseThrow(UserNotFoundException::new);
+  }
+
+  default UserAccount lock(Long id) {
+    return lockById(id).orElseThrow(UserNotFoundException::new);
+  }
+
+  // Every operation on a pair acquires both rows in the same order.
+  default void lockPair(Long a, Long b) {
+    lock(Math.min(a, b));
+    lock(Math.max(a, b));
+  }
+
 }

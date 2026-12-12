@@ -21,6 +21,11 @@ public class Errors {
     );
   }
 
+  @ExceptionHandler(ru.nexus.repository.UserNotFoundException.class)
+  public ResponseEntity<?> missingUser(ru.nexus.repository.UserNotFoundException e) {
+    return response(404, e.getMessage());
+  }
+
   @ExceptionHandler(ResponseStatusException.class)
   public ResponseEntity<?> expected(ResponseStatusException e) {
     return response(e.getStatusCode().value(), e.getReason());
@@ -44,4 +49,13 @@ public class Errors {
   public ResponseEntity<?> conflict(Exception e) {
     return response(409, "Такая запись уже существует");
   }
+
+  @ExceptionHandler(
+    org.springframework.web.multipart.MaxUploadSizeExceededException.class
+  )
+  @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+  public Object oversizedAvatar() {
+    return Map.of("message", "Фото должно быть не больше 5 МБ");
+  }
+
 }

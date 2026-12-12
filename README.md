@@ -52,15 +52,27 @@ docker compose up -d --build --wait
 ## Основные правила
 
 - Закрытые истории: до 12, каждая 20–6000 символов. Тексты и векторы не выдаются другим участникам.
-- Подбор: свой город первым, затем остальные; внутри групп cosine ↓ и userId ↑. Порога сходства нет. Возраст применяется по выбору смотрящего, пол — по выбору обеих сторон.
-- Модель локальная; векторы сохраняются. Публичные интересы и город не меняют процент сходства. [Модель и лицензия](MODEL.md).
+- Подбор: свой город первым, затем остальные; внутри групп итоговая оценка ↓ и userId ↑. Порога сходства нет. Возраст применяется по выбору смотрящего, пол — по выбору обеих сторон.
+- Модель локальная; векторы сохраняются. Общие темы и близость рассказов дают по половине оценки. Если хотя бы один список тем пуст, учитываются только рассказы. Город меняет лишь порядок. [Модель и лицензия](MODEL.md).
 - Галерея до 6 фото. Чужие раскрываются в пределах числа своих; текущая квота проверяется сервером при каждом чтении.
 - Встречные Like создают один match. Чат доступен участникам, блокировка любой стороны закрывает взаимодействие обеим.
 - Пауза сохраняет существующие чаты. Личные очистка/скрытие чата не удаляют общую переписку. Собственная выгрузка исключает секреты входа.
 
 ## Код и проверки
 
-Рабочий код: `src/main/java/ru/nexus`. Контроллер/DTO определяют HTTP-вход, сервисы — правила, репозитории и сущности — хранение. [Архитектура и UML](https://github.com/SMART-DATING/nexus-docs/blob/main/architecture/system-architecture.md).
+Рабочий код: `src/main/java/ru/nexus`. Каждая группа HTTP-запросов имеет свой [контроллер](src/main/java/ru/nexus/controller) и типы [входных данных](src/main/java/ru/nexus/dto). Сервисы получают зависимости через конструктор. Хранением занимаются JPA-репозитории.
+
+| Где искать правило | Основные классы |
+| --- | --- |
+| Вход, регистрация и отзыв сессии | AuthService, SessionService, SessionFilter |
+| Анкета, темы и предпочтения | ProfileService, InterestService, PreferenceService |
+| Фото и срок действия ссылок | GalleryService, PhotoTickets |
+| Текст и кодирование | ContextService, WordPieceTokenizer, SemanticEncoder |
+| Подбор и очередь | [RecommendationService](src/main/java/ru/nexus/service/discovery/RecommendationService.java), DiscoveryReader, DiscoveryProfile, RankedProfile |
+| Расчёт процента | [Similarity](src/main/java/ru/nexus/service/discovery/Similarity.java) и [примеры с тестами](src/test/java/ru/nexus/service/discovery/SimilarityTest.java) |
+| Реакции и общение | ReactionService, ChatAccess, ChatService, MessageService, NotificationService |
+
+ [Архитектура и UML](https://github.com/SMART-DATING/nexus-docs/blob/main/architecture/system-architecture.md).
 
 После загрузки модели:
 
