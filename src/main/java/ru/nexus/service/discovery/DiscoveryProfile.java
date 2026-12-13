@@ -5,15 +5,19 @@ import java.time.Period;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import ru.nexus.entity.PrivateContext;
+import java.util.Map;
 import ru.nexus.entity.ProfileProperty;
 import ru.nexus.entity.Preference;
 
 record DiscoveryProfile(Long id, String gender, String interestedIn,
-    List<ProfileProperty> properties, Set<String> interests, List<PrivateContext> stories) {
+    List<ProfileProperty> properties, Set<String> interests, Map<String, Integer> answers, ru.nexus.entity.ReviewStatus status) {
+
+  boolean ready() {
+    return properties.size() == 4 && ru.nexus.entity.ReviewStatus.visible(status);
+  }
 
   boolean eligibleFor(DiscoveryProfile viewer, Preference preference, LocalDate today) {
-    if (properties.size() != 4 || stories.isEmpty()) return false;
+    if (!ready()) return false;
     if (!viewer.accepts(gender) || !accepts(viewer.gender)) return false;
     int age = Period.between(LocalDate.parse(value("birth_date")), today).getYears();
     return age >= preference.minAge && age <= preference.maxAge;

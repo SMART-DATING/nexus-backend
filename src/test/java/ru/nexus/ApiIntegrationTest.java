@@ -44,6 +44,7 @@ class ApiIntegrationTest {
     for (var account : accounts) {
       call("PUT", "/profiles/me", account.token,
         profile("Bounded", java.time.LocalDate.now().minusYears(86).toString()), 200);
+      reviewed(account.id);
       var context = new ru.nexus.entity.PrivateContext();
       context.userId = account.id; context.title = "Private";
       context.content = "A private story that must not appear in recommendations.";
@@ -72,7 +73,7 @@ class ApiIntegrationTest {
     for (var item : page) {
       assertEquals(4, item.path("photos").size());
       assertEquals(4, item.path("photoCount").asInt());
-      assertEquals(1.0, item.path("compatibilityScore").asDouble());
+      assertTrue(item.path("compatibilityScore").isNull());
       assertFalse(item.toString().contains("Private biography"));
       assertFalse(item.toString().contains("A private story"));
     }
@@ -127,10 +128,7 @@ class ApiIntegrationTest {
       var data = new HashMap<>(profile("Gender " + i, java.time.LocalDate.now().minusYears(91).toString()));
       data.put("gender", genders.get(i));
       call("PUT", "/profiles/me", account.token, data, 200);
-      var context = privateContexts.findByUserIdOrderByIdAsc(account.id).getFirst();
-      double[] vector = new double[312]; vector[0] = 1;
-      context.embedding = json.writeValueAsString(vector);
-      privateContexts.saveAndFlush(context);
+      reviewed(account.id);
     }
     call("PUT", "/preferences/me", owner.token, Map.of("minAge", 91, "maxAge", 91, "interestedIn", "female"), 200);
     var items = call("GET", "/recommendations", owner.token, null, 200).path("items");
@@ -147,6 +145,7 @@ class ApiIntegrationTest {
     assertEquals(woman.id, next.path("items").get(0).path("userId").asLong());
     // Old clients omit the new fields; an ordinary profile/topic edit must not erase them.
     call("PUT", "/profiles/me", owner.token, profile("Owner", java.time.LocalDate.now().minusYears(91).toString()), 200);
+    reviewed(owner.id);
     call("PUT", "/preferences/me", owner.token, Map.of("minAge", 91, "maxAge", 91), 200);
     var me = call("GET", "/users/me", owner.token, null, 200);
     assertEquals("male", me.path("profile").path("gender").asText());
@@ -212,17 +211,13 @@ class ApiIntegrationTest {
     var middle = register("tiers-middle");
     var low = register("tiers-low");
     var accounts = List.of(a, high, high2, middle, low);
-    double[] scores = {1, .98, .92, .76, 0};
+    double[] scores = {1, 1, .75, .50, 0};
     for (int i = 0; i < accounts.size(); i++) {
       var account = accounts.get(i);
       fill(account, "Tier " + i);
       call("PUT", "/profiles/me", account.token, withoutInterests(profile("Tier " + i, java.time.LocalDate.now().minusYears(87).toString())), 200);
-      var context = privateContexts.findByUserIdOrderByIdAsc(account.id).getFirst();
-      // Fixed encoder outputs isolate queue policy from model quality.
-      double[] vector = new double[312];
-      vector[0] = scores[i]; vector[1] = Math.sqrt(1 - scores[i] * scores[i]);
-      context.embedding = json.writeValueAsString(vector);
-      privateContexts.saveAndFlush(context);
+      reviewed(account.id);
+      quiz(account, (int) (scores[i] * 4));
     }
     call("PUT", "/preferences/me", a.token, Map.of("minAge", 87, "maxAge", 87), 200);
     var all = call("GET", "/recommendations?limit=50", a.token, null, 200).path("items");
@@ -243,7 +238,7 @@ class ApiIntegrationTest {
     call("POST", "/users/" + high2.id + "/like", a.token, null, 200);
     var next = call("POST", "/recommendations/next", a.token, null, 200);
     assertEquals(middle.id, next.path("items").get(0).path("userId").asLong());
-    assertEquals(70, next.path("items").get(0).path("similarityFloor").asInt());
+    assertEquals(50, next.path("items").get(0).path("similarityFloor").asInt());
     assertEquals(2, next.path("items").get(0).path("remainingCount").asInt());
     assertFalse(next.path("cycleRestarted").asBoolean());
     assertEquals(1, next.path("skippedCount").asInt());
@@ -276,17 +271,14 @@ class ApiIntegrationTest {
     var localTie = register("city-local-tie");
     var localZero = register("city-local-zero");
     var accounts = List.of(owner, foreignHigh, localLow, foreignLow, localHigh, localTie, localZero);
-    double[] scores = {1, .98, .25, .90, .75, .75, 0};
+    double[] scores = {1, 1, .25, .50, .75, .75, 0};
     String[] cities = {"Москва", "Казань", "  МОСКВА  ", "Казань", "москва", "Москва", "Москва"};
     for (int i = 0; i < accounts.size(); i++) {
       var account = accounts.get(i);
       fill(account, "City " + i);
       call("PUT", "/profiles/me", account.token, cityProfile("City " + i, cities[i]), 200);
-      var context = privateContexts.findByUserIdOrderByIdAsc(account.id).getFirst();
-      double[] vector = new double[312];
-      vector[0] = scores[i]; vector[1] = Math.sqrt(1 - scores[i] * scores[i]);
-      context.embedding = json.writeValueAsString(vector);
-      privateContexts.saveAndFlush(context);
+      reviewed(account.id);
+      quiz(account, (int) (scores[i] * 4));
     }
     call("PUT", "/preferences/me", owner.token, Map.of("minAge", 85, "maxAge", 85), 200);
     var expected = List.of(localHigh, localTie, localLow, localZero, foreignHigh, foreignLow);
@@ -295,13 +287,12 @@ class ApiIntegrationTest {
     for (int i = 0; i < page.size(); i++) {
       var account = expected.get(i);
       assertEquals(account.id, page.get(i).path("userId").asLong());
-      double semantic = scores[accounts.indexOf(account)];
-      assertEquals(semantic, page.get(i).path("storyScore").asDouble(), 1e-8);
-      assertEquals((1 + semantic) / 2, page.get(i).path("compatibilityScore").asDouble(), 1e-8);
+      assertEquals(scores[accounts.indexOf(account)], page.get(i).path("compatibilityScore").asDouble(), 1e-8);
       assertFalse(page.get(i).path("properties").toString().contains("city")); // Hidden city still stays hidden.
     }
     assertEquals(localHigh.id, call("GET", "/recommendations?limit=1", owner.token, null, 200).path("items").get(0).path("userId").asLong());
     call("PUT", "/profiles/me", owner.token, cityProfile("Owner", "Казань"), 200);
+    reviewed(owner.id);
     var changed = call("GET", "/recommendations", owner.token, null, 200).path("items");
     assertEquals(foreignHigh.id, changed.get(0).path("userId").asLong());
     assertEquals(foreignLow.id, changed.get(1).path("userId").asLong());
@@ -311,6 +302,7 @@ class ApiIntegrationTest {
     var noCity = call("GET", "/recommendations", owner.token, null, 200).path("items");
     for (int i = 1; i < noCity.size(); i++) assertTrue(noCity.get(i - 1).path("compatibilityScore").asDouble() >= noCity.get(i).path("compatibilityScore").asDouble());
     call("PUT", "/profiles/me", owner.token, cityProfile("Owner", "Москва"), 200);
+    reviewed(owner.id);
     for (var account : expected) {
       assertEquals(account.id, call("POST", "/recommendations/next?limit=1", owner.token, null, 200).path("items").get(0).path("userId").asLong());
       call("POST", "/users/" + account.id + "/" + (account == foreignHigh ? "like" : "skip"), owner.token, null, 200);
@@ -337,6 +329,7 @@ class ApiIntegrationTest {
     var a = register("block-a"); var b = register("block-b"); var stranger = register("block-outsider");
     fill(a, "Block A"); fill(b, "Block B");
     addPhoto(a, 200); addPhoto(b, 200);
+    reviewed(a.id); reviewed(b.id);
     var before = call("GET", "/profiles/" + b.id, a.token, null, 200);
     String oldPhoto = before.path("photos").get(0).path("url").asText();
     call("POST", "/users/" + b.id + "/like", a.token, null, 200);
@@ -381,6 +374,7 @@ class ApiIntegrationTest {
     fill(a, "Feed A"); fill(b, "Feed B");
     for (var account : List.of(a, b)) {
       call("PUT", "/profiles/me", account.token, profile("Feed", java.time.LocalDate.now().minusYears(89).toString()), 200);
+      reviewed(account.id);
       call("PUT", "/preferences/me", account.token, Map.of("minAge", 89, "maxAge", 89), 200);
     }
     assertEquals(b.id, call("GET", "/recommendations", a.token, null, 200).path("items").get(0).path("userId").asLong());
@@ -411,6 +405,13 @@ class ApiIntegrationTest {
       r.path("user").path("id").asLong(),
       r.path("accessToken").asText()
     );
+  }
+
+  // Unrelated API scenarios start with already reviewed fixtures.
+  private void reviewed(long id) {
+    var u = userRepository.findById(id).orElseThrow();
+    u.reviewStatus = ru.nexus.entity.ReviewStatus.APPROVED;
+    userRepository.saveAndFlush(u);
   }
 
   JsonNode call(
@@ -458,56 +459,68 @@ class ApiIntegrationTest {
     return copy;
   }
 
+  private JsonNode quiz(Account a, int same) throws Exception {
+    var choices = Map.of("evening", same >= 1 ? 0 : 1, "learn", same >= 2 ? 0 : 1,
+        "trip", same >= 3 ? 0 : 1, "share", same == 4 ? 0 : 1);
+    return call("PUT", "/quizzes/me/leisure", a.token, Map.of("answers", choices), 200);
+  }
+
   @Test
-  void publicInterestsChangeRankingWithoutReencodingStories() throws Exception {
-    var owner = register("mix-owner");
-    var sameText = register("mix-text");
-    var shared = register("mix-shared");
+  void quizOnlyJourneyIsPrivateAndRetakingReplacesAnswers() throws Exception {
+    var a = register("new-a");
+    var b = register("new-b");
     var birth = java.time.LocalDate.now().minusYears(94).toString();
-    var accounts = List.of(owner, sameText, shared);
-    for (var account : accounts) {
-      fill(account, "Mix");
-      var profile = new HashMap<>(profile("Mix", birth));
-      if (account == sameText) profile.put("interests", List.of("Книги"));
-      call("PUT", "/profiles/me", account.token, profile, 200);
-      var story = privateContexts.findByUserIdOrderByIdAsc(account.id).getFirst();
-      story.embedding = account == shared ? "[0.6,0.8]" : "[1,0]";
-      privateContexts.saveAndFlush(story);
+    for (var account : List.of(a,b)) {
+      call("PUT", "/profiles/me", account.token, withoutInterests(profile("Quiz", birth)), 200);
+      reviewed(account.id);
+      call("PUT", "/preferences/me", account.token, Map.of("minAge",94,"maxAge",94), 200);
     }
-    call("PUT", "/preferences/me", owner.token, Map.of("minAge", 94, "maxAge", 94), 200);
-    var items = call("GET", "/recommendations", owner.token, null, 200).path("items");
-    assertEquals(2, items.size());
-    var first = items.get(0);
-    assertEquals(shared.id, first.path("userId").asLong());
-    assertEquals("hybrid", first.path("matchingBasis").asText());
-    assertEquals(1, first.path("interestScore").asDouble());
-    assertEquals(.6, first.path("storyScore").asDouble(), 1e-8);
-    assertEquals(.8, first.path("compatibilityScore").asDouble(), 1e-8);
-    assertEquals(.5, items.get(1).path("compatibilityScore").asDouble());
-    assertEquals(2, first.path("commonInterests").size());
-    assertFalse(first.has("stories"));
-    call("PUT", "/profiles/me", owner.token, withoutInterests(profile("Mix", birth)), 200);
-    var result = call("POST", "/recommendations/next", owner.token, null, 200).path("items").get(0);
-    assertEquals(sameText.id, result.path("userId").asLong());
-    assertEquals("semantic", result.path("matchingBasis").asText());
-    assertTrue(result.path("interestScore").isNull());
-    assertEquals(1, result.path("compatibilityScore").asDouble());
+    call("GET", "/quizzes/me", null, null, 401);
+    var catalog = call("GET", "/quizzes/me", a.token, null, 200);
+    assertEquals(3, catalog.size());
+    assertEquals(4, catalog.get(0).path("quiz").path("questions").size());
+    var incomplete = Map.of("answers", Map.of("evening",0));
+    call("PUT", "/quizzes/me/leisure", a.token, incomplete, 400);
+    call("PUT", "/quizzes/me/missing", a.token, incomplete, 404);
+    var progress = quiz(a,4);
+    assertEquals(1, progress.path("completed").asInt());
+    assertEquals("social", progress.path("next").path("id").asText());
+    assertTrue(java.time.Instant.parse(progress.path("next").path("availableAt").asText())
+        .isAfter(java.time.Instant.now().plus(java.time.Duration.ofDays(6))));
+    var fallback = call("GET", "/recommendations", a.token, null, 200).path("items").get(0);
+    assertTrue(fallback.path("compatibilityScore").isNull());
+    assertEquals("preferences", fallback.path("matchingBasis").asText());
+    quiz(b,3);
+    var first = call("GET", "/recommendations", a.token, null, 200).path("items").get(0);
+    assertEquals("quiz", first.path("matchingBasis").asText());
+    assertEquals(3, first.path("agreedCount").asInt());
+    assertEquals(4, first.path("comparedCount").asInt());
+    assertEquals(.75, first.path("compatibilityScore").asDouble());
+    assertFalse(first.has("quizProgress"));
+    assertFalse(first.has("answers"));
+    assertFalse(call("GET","/profiles/" + a.id, b.token, null, 200).has("quizProgress"));
+    assertEquals(1, quiz(b,0).path("completed").asInt());
+    call("PUT", "/quizzes/me/leisure", b.token, Map.of("answers",
+        Map.of("evening",0,"learn",0,"trip",0,"share",3)), 400);
+    assertEquals(0.0, call("GET", "/recommendations", a.token, null, 200)
+        .path("items").get(0).path("compatibilityScore").asDouble());
+    assertEquals(1, call("GET","/users/me/data", b.token, null, 200)
+        .path("quizzes").get(0).path("answers").path("evening").asInt());
+    assertEquals(0, call("GET","/quizzes/me", a.token, null, 200)
+        .get(0).path("answers").path("evening").asInt());
+    var social = Map.of("answers", Map.of("intro",0,"support",1,"contact",2,"talk",0));
+    for (var account : List.of(a,b)) call("PUT","/quizzes/me/social",account.token,social,200);
+    assertEquals(.5, call("GET", "/recommendations", a.token, null, 200)
+        .path("items").get(0).path("compatibilityScore").asDouble());
+    var all = call("PUT", "/quizzes/me/rhythm", a.token,
+        Map.of("answers", Map.of("energy",1,"plans",0,"rest",1,"change",0)), 200);
+    assertEquals(3, all.path("completed").asInt());
+    assertTrue(all.path("next").isNull());
   }
 
   void fill(Account a, String name) throws Exception {
     call("PUT", "/profiles/me", a.token, profile(name, "2001-04-12"), 200);
-    call(
-      "POST",
-      "/contexts/me",
-      a.token,
-      Map.of(
-        "title",
-        "Обо мне",
-        "content",
-        "Люблю живую музыку, прогулки и спокойные разговоры. Ценю доверие и поддержку."
-      ),
-      201
-    );
+    reviewed(a.id);
   }
 
   @Test
@@ -726,7 +739,7 @@ class ApiIntegrationTest {
       "PUT",
       "/preferences/me",
       a.token,
-      Map.of("minAge", 90, "maxAge", 100),
+      Map.of("minAge", 99, "maxAge", 100),
       200
     );
     assertEquals(
@@ -1070,7 +1083,7 @@ class ApiIntegrationTest {
   }
 
   @Test
-  void privateContextsOwnOnlyAndSemanticRankingChangesAfterEditing()
+  void archivedContextsStayPrivateAndNoLongerAffectRanking()
     throws Exception {
     Account a = register("semantic-a"),
       b = register("semantic-b"),
@@ -1082,7 +1095,7 @@ class ApiIntegrationTest {
         u.token,
         profile(
           "Semantic",
-          java.time.LocalDate.now().minusYears(89).toString()
+          java.time.LocalDate.now().minusYears(93).toString()
         ),
         200
       );
@@ -1090,9 +1103,10 @@ class ApiIntegrationTest {
       "PUT",
       "/preferences/me",
       a.token,
-      Map.of("minAge", 89, "maxAge", 89),
+      Map.of("minAge", 93, "maxAge", 93),
       200
     );
+    for (var account : List.of(a,b,c)) reviewed(account.id);
     String books =
       "Люблю читать романы и обсуждать литературу. Книги помогают мне понимать людей.";
     String hiking =
@@ -1127,6 +1141,7 @@ class ApiIntegrationTest {
       "items"
     );
     assertEquals(b.id, first.get(0).path("userId").asLong());
+    assertEquals("preferences", first.get(0).path("matchingBasis").asText());
     assertEquals(books.length(), call("GET", "/profiles/me", a.token, null, 200).path("contextCharacterCount").asInt());
     assertFalse(call("GET", "/profiles/" + a.id, b.token, null, 200).has("contextCharacterCount"));
     assertFalse(first.get(0).has("contextCharacterCount"));
@@ -1154,7 +1169,7 @@ class ApiIntegrationTest {
       200
     );
     assertEquals(
-      c.id,
+      b.id,
       call("GET", "/recommendations", a.token, null, 200)
         .path("items")
         .get(0)
@@ -1180,7 +1195,99 @@ class ApiIntegrationTest {
       204
     );
     call("DELETE", path, a.token, null, 204);
-    call("GET", "/recommendations", a.token, null, 409);
+    call("GET", "/recommendations", a.token, null, 200);
+  }
+
+  @Test
+  void initialPreferenceRespectsExplicitChoiceAndDoesNotResetOnEdit() throws Exception {
+    for (String gender : List.of("female", "male")) {
+      var account = register("initial-" + gender);
+      var fields = new HashMap<>(profile("Test","2001-04-12"));
+      fields.put("gender",gender);
+      call("PUT","/profiles/me",account.token,fields,200);
+      var pref = call("GET","/users/me",account.token,null,200).path("preferences");
+      assertEquals(gender.equals("female") ? "male" : "female",pref.path("interestedIn").asText());
+      call("PUT","/preferences/me",account.token,Map.of("interestedIn","all","minAge",18,"maxAge",60),200);
+      call("PUT","/profiles/me",account.token,fields,200);
+      assertEquals("all",call("GET","/users/me",account.token,null,200).path("preferences").path("interestedIn").asText());
+    }
+  }
+
+  @Test
+  void legacyProfilesCanBeReviewedWithoutAutomaticBadges() throws Exception {
+    var admin = register("operator");
+    var owner = register("before-moderation");
+    var user = userRepository.require(admin.id);
+    user.moderator = true;
+    userRepository.saveAndFlush(user);
+    fill(owner, "Legacy");
+    addPhoto(owner, 200);
+    var old = userRepository.require(owner.id);
+    old.reviewRevision = null;
+    old.reviewStatus = null;
+    userRepository.saveAndFlush(old);
+    var visible = call("GET","/profiles/" + owner.id,admin.token,null,200);
+    assertFalse(visible.path("verified").asBoolean());
+    var entry = call("GET","/moderation",admin.token,null,200).findParents("revision").stream()
+        .filter(n -> n.path("userId").asLong() == owner.id).findFirst().orElseThrow();
+    call("POST","/moderation/" + owner.id,admin.token,
+        Map.of("revision",entry.path("revision").asText(),"approve",true),204);
+    assertTrue(call("GET","/profiles/me",owner.token,null,200).path("verified").asBoolean());
+  }
+
+  @Test
+  void moderationProtectsPendingPhotosAndRequiresFreshIndependentReview() throws Exception {
+    var moderator = register("moderator");
+    var owner = register("reviewed");
+    var other = register("observer");
+    fill(other,"Observer");
+    addPhoto(other,200);
+    reviewed(other.id);
+    var admin = userRepository.require(moderator.id);
+    admin.moderator = true;
+    userRepository.saveAndFlush(admin);
+    var path = "/moderation/" + owner.id;
+    call("GET","/moderation",null,null,401);
+    call("GET","/moderation",owner.token,null,403);
+    call("PUT","/profiles/me",owner.token,profile("Pending","2001-04-12"),200);
+    var photo = addPhoto(owner,200);
+    assertEquals("PENDING",photo.path("reviewStatus").asText());
+    call("GET","/profiles/" + owner.id,other.token,null,404);
+    call("POST","/users/" + owner.id + "/like",other.token,null,404);
+    var entry = call("GET","/moderation",moderator.token,null,200).findParents("revision").stream()
+        .filter(n -> n.path("userId").asLong() == owner.id).findFirst().orElseThrow();
+    assertFalse(entry.toString().contains("Private biography"));
+    assertFalse(entry.has("answers"));
+    var rev = entry.path("revision").asText();
+    var img = "/api/v1" + path + "/photos/" + entry.path("photoIds").get(0).asLong() + "?revision=" + rev;
+    mvc.perform(get(img).header("Authorization","Bearer " + moderator.token)).andExpect(status().isOk());
+    mvc.perform(get(img).header("Authorization","Bearer " + other.token)).andExpect(status().isForbidden());
+    var accept = Map.of("revision",rev,"approve",true);
+    call("POST",path,other.token,accept,403);
+    call("POST","/moderation/"+moderator.id,moderator.token,accept,403);
+    addPhoto(owner,200);
+    call("POST",path,moderator.token,accept,409);
+    var updated = userRepository.require(owner.id).reviewRevision;
+    call("POST",path,moderator.token,Map.of("revision",updated,"approve",false),400);
+    call("POST",path,moderator.token,Map.of("revision",updated,"approve",false,"reason","Замени фото"),204);
+    assertEquals("Замени фото",call("GET","/profiles/me",owner.token,null,200).path("reviewReason").asText());
+    call("GET","/profiles/"+owner.id,other.token,null,404);
+    call("DELETE","/profiles/me/photos/"+photo.path("photos").get(0).path("id").asLong(),owner.token,null,200);
+    var decision = Map.of("revision",userRepository.require(owner.id).reviewRevision,"approve",true);
+    call("POST",path,moderator.token,decision,204);
+    call("POST",path,moderator.token,decision,409);
+    var visible = call("GET","/profiles/"+owner.id,other.token,null,200);
+    assertTrue(visible.path("verified").asBoolean());
+    String url = visible.path("avatarUrl").asText();
+    mvc.perform(get(url)).andExpect(status().isOk());
+    call("POST","/users/"+owner.id+"/like",other.token,null,200);
+    call("POST","/users/"+other.id+"/like",owner.token,null,200);
+    call("PUT","/profiles/me",owner.token,profile("New name","2001-04-12"),200);
+    mvc.perform(get(url)).andExpect(status().isForbidden());
+    var chats = call("GET","/matches",other.token,null,200);
+    assertFalse(chats.toString().contains("New name"));
+    assertEquals(1,chats.path("items").size());
+    assertTrue(call("GET","/notifications",owner.token,null,200).toString().contains("Анкета подтверждена"));
   }
 
   JsonNode addPhoto(Account a, int expectedStatus) throws Exception {
@@ -1221,7 +1328,9 @@ class ApiIntegrationTest {
     fill(stranger, "Stranger");
     addPhoto(a, 200);
     addPhoto(b, 200);
+    reviewed(a.id); reviewed(b.id);
     addPhoto(stranger, 200);
+    reviewed(a.id); reviewed(b.id); reviewed(stranger.id);
     String strangerUrl = call(
       "GET",
       "/profiles/" + a.id,
@@ -1286,9 +1395,22 @@ class ApiIntegrationTest {
     var a = register("export-a");
     var b = register("export-b");
     fill(a, "Exporter");
+    call(
+      "POST",
+      "/contexts/me",
+      a.token,
+      Map.of(
+        "title",
+        "Обо мне",
+        "content",
+        "Люблю живую музыку, прогулки и спокойные разговоры. Ценю доверие и поддержку."
+      ),
+      201
+    );
     fill(b, "Other");
     addPhoto(a, 200);
     addPhoto(b, 200);
+    reviewed(a.id); reviewed(b.id);
     call("POST", "/users/" + b.id + "/like", a.token, null, 200);
     long matchId = call("POST", "/users/" + a.id + "/like", b.token, null, 200)
       .path("matchId")
@@ -1350,6 +1472,7 @@ class ApiIntegrationTest {
       b = register("gallery-b");
     for (int i = 0; i < 6; i++) addPhoto(b, 200);
     addPhoto(b, 409);
+    reviewed(b.id);
     var hidden = call("GET", "/profiles/" + b.id, a.token, null, 200);
     assertEquals(6, hidden.path("photoCount").asInt());
     assertEquals(0, hidden.path("photos").size());
@@ -1389,6 +1512,7 @@ class ApiIntegrationTest {
     bphotos.forEach(x -> ids.add(x.path("id").asLong()));
     Collections.reverse(ids);
     call("PUT", "/profiles/me/photos/order", b.token, Map.of("ids", ids), 200);
+    reviewed(b.id);
     assertEquals(
       ids.get(0).longValue(),
       call("GET", "/profiles/" + b.id, a.token, null, 200)

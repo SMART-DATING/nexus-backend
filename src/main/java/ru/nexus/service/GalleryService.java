@@ -27,6 +27,7 @@ public class GalleryService {
     var user = users
       .findById(target)
       .orElseThrow(() -> ServiceErrors.fail(404, "Анкета недоступна"));
+    if (!ReviewStatus.visible(user.reviewStatus)) return false;
     if (!Boolean.TRUE.equals(user.discoveryHidden)) return true;
     return (
       viewer != null &&
@@ -159,6 +160,10 @@ public class GalleryService {
         "Загрузите больше своих фото, чтобы увидеть это фото"
       );
     }
+    return bytes(p);
+  }
+
+  static Image bytes(ProfilePhoto p) {
     if (p.image != null) return new Image(p.image, "image/jpeg");
     try (var stream = new ClassPathResource(p.demoResource).getInputStream()) {
       return new Image(stream.readAllBytes(), "image/svg+xml");
@@ -180,7 +185,7 @@ public class GalleryService {
   public void add(Long userId, MultipartFile file) {
     byte[] image = AvatarImages.normalize(file);
     migrate(userId);
-    users.lock(userId);
+    users.lock(userId).requestReview();
     var list = photos.findByUserIdOrderByPositionAscIdAsc(userId);
     if (list.size() >= 6) throw ServiceErrors.fail(
       409,
@@ -193,7 +198,7 @@ public class GalleryService {
 
   public void replace(Long userId, Long photoId, MultipartFile file) {
     byte[] image = AvatarImages.normalize(file);
-    users.lock(userId);
+    users.lock(userId).requestReview();
     var p = owned(userId, photoId);
     p.image = image;
     p.demoResource = null;
@@ -209,7 +214,7 @@ public class GalleryService {
   }
 
   public void delete(Long userId, Long photoId) {
-    users.lock(userId);
+    users.lock(userId).requestReview();
     photos.delete(owned(userId, photoId));
     photos.flush();
     var list = photos.findByUserIdOrderByPositionAscIdAsc(userId);
@@ -228,7 +233,7 @@ public class GalleryService {
   }
 
   public void reorder(Long userId, List<Long> ids) {
-    users.lock(userId);
+    users.lock(userId).requestReview();
     var list = photos.findByUserIdOrderByPositionAscIdAsc(userId);
     if (
       ids.size() != list.size() ||

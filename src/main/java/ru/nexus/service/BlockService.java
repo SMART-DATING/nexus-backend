@@ -32,7 +32,8 @@ public class BlockService {
     var existing = blocks.findByActorIdAndTargetId(actor, target);
     if (enabled && existing.isEmpty()) {
       var block = new UserBlock(); block.actorId = actor; block.targetId = target;
-      block.targetName = properties.findByUserId(target).stream().filter(p -> p.name.equals("display_name") && p.visible).map(p -> p.value).findFirst().orElse("Пользователь");
+      block.targetName = !ru.nexus.entity.ReviewStatus.visible(users.require(target).reviewStatus)
+          ? "Пользователь" : properties.findByUserId(target).stream().filter(p -> p.name.equals("display_name") && p.visible).map(p -> p.value).findFirst().orElse("Пользователь");
       blocks.saveAndFlush(block);
     } else if (!enabled && existing.isPresent()) {
       blocks.delete(existing.get()); blocks.flush();

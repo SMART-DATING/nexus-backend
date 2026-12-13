@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 /** Local pretrained RuBERT-tiny2: cased WordPiece, CLS pooling, L2 normalization. */
 @Component
+@org.springframework.context.annotation.Lazy
 public class SemanticEncoder {
 
   public static final String VERSION =

@@ -20,7 +20,6 @@ public class RecommendationService {
   private final ReactionRepository reactions;
   private final BlockService blocks;
   private final DiscoveryReader reader;
-  private final ContextService contexts;
   private final GalleryService gallery;
 
   public List<Map<String, Object>> recommend(Long id, int limit) {
@@ -56,8 +55,7 @@ public class RecommendationService {
     }
     var profiles = reader.profiles(id, excluded);
     var viewer = profiles.remove(id);
-    if (viewer.properties().size() != 4) throw fail(409, "Сначала заполните профиль и интересы");
-    if (viewer.stories().isEmpty()) throw fail(409, "Добавьте личный рассказ о себе для смыслового подбора");
+    if (!viewer.ready()) throw fail(409, "Заполни профиль и дождись проверки анкеты");
 
     var today = LocalDate.now();
     List<DiscoveryProfile> fresh = new ArrayList<>();
@@ -72,12 +70,11 @@ public class RecommendationService {
   }
 
   private List<RankedProfile> sorted(DiscoveryProfile viewer, List<DiscoveryProfile> candidates) {
-    var vector = contexts.vector(viewer.stories());
     String city = viewer.city();
     List<RankedProfile> result = new ArrayList<>();
     for (var candidate : candidates) {
-      double cosine = SemanticEncoder.cosine(vector, contexts.vector(candidate.stories()));
-      var similarity = Similarity.compare(viewer.interests(), candidate.interests(), cosine);
+      var similarity = Similarity.compare(viewer.interests(), candidate.interests(),
+          viewer.answers(), candidate.answers());
       result.add(new RankedProfile(candidate, similarity, !city.isEmpty() && city.equals(candidate.city())));
     }
     result.sort(RankedProfile.ORDER);

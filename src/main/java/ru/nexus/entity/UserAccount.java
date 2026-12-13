@@ -37,4 +37,24 @@ public class UserAccount {
   // Nullable for existing accounts; gender is entered by its owner, never inferred.
   @Column(length = 16)
   public String gender;
+
+  // Only an operator may grant this flag in the database.
+  public Boolean moderator;
+  @Enumerated(EnumType.STRING)
+  @Column(length = 16)
+  public ReviewStatus reviewStatus;
+  @Column(length = 36)
+  public String reviewRevision;
+  @Column(length = 200)
+  public String reviewReason;
+  public Long reviewedBy;
+  public java.time.Instant reviewedAt;
+
+  public void requestReview() {
+    reviewStatus = ReviewStatus.PENDING;
+    reviewRevision = java.util.UUID.randomUUID().toString();
+    reviewReason = null;
+    reviewedBy = null;
+    reviewedAt = null;
+  }
 }

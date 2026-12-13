@@ -23,6 +23,7 @@ public class ProfileService {
   private final InterestService interestService;
   private final GalleryService gallery;
   private final ContextService contexts;
+  private final ru.nexus.service.quiz.QuizService quizzes;
 
   public Map<String, Object> me(Long id) {
     UserAccount u = users.require(id);
@@ -30,6 +31,7 @@ public class ProfileService {
     return Map.of(
       "id",
       id,
+      "moderator", Boolean.TRUE.equals(u.moderator),
       "email",
       u.email,
       "login",
@@ -46,11 +48,16 @@ public class ProfileService {
   public Map<String, Object> profileFor(Long id, Long viewer) {
     boolean own = id.equals(viewer);
     UserAccount u = users.require(id);
+    if (!own && !ReviewStatus.visible(u.reviewStatus)) throw fail(404, "Анкета недоступна");
     var all = properties.findByUserId(id);
     var out = ProfileView.create(id, gallery.view(id, viewer),
       interestService.interestNames(id), all, own);
+    out.put("verified", u.reviewStatus == ReviewStatus.APPROVED);
     if (own) {
+      out.put("reviewStatus", u.reviewStatus == null ? "UNREVIEWED" : u.reviewStatus.name());
+      if (u.reviewReason != null) out.put("reviewReason", u.reviewReason);
       out.put("gender", u.gender == null ? "unspecified" : u.gender);
+      out.put("quizProgress", quizzes.progress(id));
       out.put("contextCount", contexts.count(id));
       out.put("contextCharacterCount", contexts.characterCount(id));
     }
@@ -83,7 +90,17 @@ public class ProfileService {
     } catch (java.time.format.DateTimeParseException e) {
       throw fail(400, "Возраст должен быть от 18 до 100 лет");
     }
+    UserAccount u = users.lock(id);
     var old = properties.findByUserId(id);
+    if (old.isEmpty() && input.gender() != null) {
+      preferenceService.setInitialPreference(u, input.gender());
+    }
+    boolean changed = old.size() != 4 || old.stream().anyMatch(row -> {
+      var submitted = map.get(row.name);
+      return row.visible != submitted.visible() || !Objects.equals(row.value, submitted.value().trim());
+    });
+    if (changed || u.reviewStatus == null || !interestService.interestNames(id).equals(input.interests()))
+      u.requestReview();
     for (Property p : input.properties()) {
       ProfileProperty row = old
         .stream()
@@ -96,7 +113,6 @@ public class ProfileService {
       row.visible = p.visible();
       properties.save(row);
     }
-    UserAccount u = users.require(id);
     if (input.gender() != null) u.gender = input.gender();
     interestService.update(u, input.interests());
     return profileFor(id, id);

@@ -25,6 +25,16 @@ public class PreferenceService {
     });
   }
 
+  void setInitialPreference(UserAccount user, String gender) {
+    Preference preference = preferenceFor(user);
+    if (preference.interestedIn != null) return;
+    preference.interestedIn = switch (gender) {
+      case "male" -> "female";
+      case "female" -> "male";
+      default -> "all";
+    };
+  }
+
   Map<String, Object> preferenceView(Preference pref) {
     return Map.of("minAge", pref.minAge, "maxAge", pref.maxAge,
       "interestedIn", pref.interestedIn == null ? "all" : pref.interestedIn);

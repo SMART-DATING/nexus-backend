@@ -12,6 +12,7 @@ import ru.nexus.repository.*;
 public class DataExportService {
 
   private final ProfileService profiles;
+  private final ru.nexus.service.quiz.QuizService quizzes;
   private final ContextService contexts;
   private final ProfilePhotoRepository photos;
   private final ReactionRepository reactions;
@@ -21,6 +22,7 @@ public class DataExportService {
 
   public DataExportService(
     ProfileService profiles,
+    ru.nexus.service.quiz.QuizService quizzes,
     ContextService contexts,
     ProfilePhotoRepository photos,
     ReactionRepository reactions,
@@ -29,6 +31,7 @@ public class DataExportService {
     ChatPreferenceRepository chatPreferences
   ) {
     this.profiles = profiles;
+    this.quizzes = quizzes;
     this.contexts = contexts;
     this.photos = photos;
     this.reactions = reactions;
@@ -83,8 +86,9 @@ public class DataExportService {
       account,
       "photos",
       images,
+      "quizzes", quizzes.mine(id),
       "privateContexts",
-      contexts.mine(id).get("items"),
+      contexts.archive(id),
       "reactions",
       reactions
         .findByActorId(id)

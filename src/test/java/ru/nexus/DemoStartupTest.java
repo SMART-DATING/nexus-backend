@@ -69,7 +69,7 @@ class DemoStartupTest {
     for (var user : users.findAll()) {
       assertTrue(service.profileComplete(user.id), user.email);
       assertTrue(user.avatarKey.matches("demo-(0[1-9]|1[0-4])"), user.email);
-      assertFalse(service.profileFor(user.id, null).containsKey("avatarUrl"));
+      assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.profileFor(user.id, null));
       assertEquals(6, service.profileFor(user.id, user.id).get("photoCount"));
       assertTrue(
         service
@@ -92,8 +92,9 @@ class DemoStartupTest {
     catalogue.run();
     assertEquals(1, users.count());
     assertEquals(Interests.ALL.size(), interests.count());
-    var band = recommendations.recommend(users.findByEmail("demo@nexus.local").orElseThrow().id, 20);
-    assertTrue(band.isEmpty());
+    var demoUser = users.findByEmail("demo@nexus.local").orElseThrow();
+    assertEquals("PENDING", service.profileFor(demoUser.id, demoUser.id).get("reviewStatus"));
+    assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> recommendations.recommend(demoUser.id, 20));
 
 
 

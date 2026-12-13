@@ -20,6 +20,12 @@ public class ChatService {
   private final ChatPreferenceRepository chatPreferences;
   private final ChatMessageRepository messages;
 
+  private Map<String, Object> partner(Long id, Long viewer) {
+    if (ReviewStatus.visible(users.require(id).reviewStatus)) return profileService.profileFor(id, viewer);
+    return Map.of("userId", id, "properties", List.of(Map.of(
+        "name","display_name","value","Анкета на проверке","visible",true)), "interests", List.of());
+  }
+
   public Map<String, Object> match(Long id, Long mid) {
     PairMatch m = access.accessible(id, mid);
     ChatPreference prefs = access.chatPreference(id, mid);
@@ -28,7 +34,7 @@ public class ChatService {
       "id",
       m.id,
       "user",
-      profileService.profileFor(partnerId, id),
+      partner(partnerId, id),
       "createdAt",
       m.createdAt,
       "unreadCount",

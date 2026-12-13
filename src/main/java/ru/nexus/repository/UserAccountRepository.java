@@ -10,12 +10,22 @@ public interface UserAccountRepository
     Long getId();
     String getGender();
     Boolean getDiscoveryHidden();
+    ru.nexus.entity.ReviewStatus getReviewStatus();
   }
+  @org.springframework.data.jpa.repository.Query("""
+      select u from UserAccount u where u.id <> :viewer
+        and (u.reviewStatus = ru.nexus.entity.ReviewStatus.PENDING or u.reviewStatus is null)
+        and (select count(p) from ProfileProperty p where p.userId = u.id) = 4
+        and exists (select f from ProfilePhoto f where f.userId = u.id)
+      order by case when u.reviewStatus is null then 1 else 0 end, u.id
+      """)
+  java.util.List<UserAccount> pendingReviews(Long viewer, org.springframework.data.domain.Pageable page);
+
   interface GalleryState {
     Long getId();
     Boolean getGalleryMigrated();
   }
-  @org.springframework.data.jpa.repository.Query("select u.id as id, u.gender as gender, u.discoveryHidden as discoveryHidden from UserAccount u")
+  @org.springframework.data.jpa.repository.Query("select u.id as id, u.gender as gender, u.discoveryHidden as discoveryHidden, u.reviewStatus as reviewStatus from UserAccount u")
   java.util.List<DiscoveryAccount> findDiscoveryAccounts();
   @org.springframework.data.jpa.repository.Query("select u.id as id, u.galleryMigrated as galleryMigrated from UserAccount u where u.id in :ids")
   java.util.List<GalleryState> findGalleryStates(java.util.Collection<Long> ids);

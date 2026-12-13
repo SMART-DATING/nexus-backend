@@ -23,6 +23,8 @@ public class ReactionService {
   public Map<String, Object> react(Long actor, Long target, boolean like) {
     if (actor.equals(target)) throw fail(400, "Нельзя выбрать себя");
     users.lockPair(actor, target);
+    if (!ReviewStatus.visible(users.require(actor).reviewStatus)) throw fail(409, "Дождись проверки анкеты");
+    if (!ReviewStatus.visible(users.require(target).reviewStatus)) throw fail(404, "Анкета недоступна");
     if (Boolean.TRUE.equals(users.require(actor).discoveryHidden)) throw fail(
       409,
       "Сначала верните свою анкету в знакомства"

@@ -20,7 +20,7 @@ public class ContextService {
   public ContextService(
     PrivateContextRepository contexts,
     UserAccountRepository users,
-    SemanticEncoder encoder,
+    @org.springframework.context.annotation.Lazy SemanticEncoder encoder,
     ObjectMapper json
   ) {
     this.contexts = contexts;
@@ -29,14 +29,13 @@ public class ContextService {
     this.json = json;
   }
 
+  public List<Map<String,Object>> archive(Long userId) {
+    return contexts.findByUserIdOrderByIdAsc(userId).stream().map(this::dto).toList();
+  }
+
   public Map<String, Object> mine(Long userId) {
     return Map.of(
-      "items",
-      contexts
-        .findByUserIdOrderByIdAsc(userId)
-        .stream()
-        .map(this::dto)
-        .toList(),
+      "items", archive(userId),
       "modelAvailable",
       encoder.available(),
       "modelVersion",
@@ -110,9 +109,6 @@ public class ContextService {
     contexts.delete(owned(userId, id));
   }
 
-  public boolean hasContext(Long userId) {
-    return contexts.existsByUserId(userId);
-  }
 
   public int count(Long userId) {
     return (int) contexts.countByUserId(userId);
@@ -123,29 +119,4 @@ public class ContextService {
       .mapToInt(c -> c.content.strip().length()).sum();
   }
 
-  public Map<Long, List<PrivateContext>> groupedContexts() {
-    Map<Long, List<PrivateContext>> grouped = new HashMap<>();
-    for (var c : contexts.findAllByOrderByIdAsc()) grouped.computeIfAbsent(c.userId, ignored -> new ArrayList<>()).add(c);
-    return grouped;
-  }
-
-  public double[] vector(List<PrivateContext> rows) {
-    double[] mean = null;
-    for (var c : rows) {
-      double[] v;
-      try {
-        if (!SemanticEncoder.VERSION.equals(c.modelVersion)) {
-          v = encoder.encode(c.content);
-          c.embedding = json.writeValueAsString(v);
-          c.modelVersion = SemanticEncoder.VERSION;
-        } else v = json.readValue(c.embedding, double[].class);
-      } catch (Exception e) {
-        throw new IllegalStateException("Cannot read context embedding", e);
-      }
-      if (mean == null) mean = new double[v.length];
-      for (int i = 0; i < v.length; i++) mean[i] += v[i];
-    }
-    if (mean != null) SemanticEncoder.normalize(mean);
-    return mean;
-  }
 }

@@ -15,10 +15,8 @@ public class DemoData implements CommandLineRunner {
   private final AuthService auth;
   private final ProfileService profiles;
   private final UserAccountRepository users;
-  private final ContextService contexts;
-  private final SemanticEncoder semantic;
-  public DemoData(AuthService auth, ProfileService profiles, UserAccountRepository users, ContextService contexts, SemanticEncoder semantic) {
-    this.auth = auth; this.profiles = profiles; this.users = users; this.contexts = contexts; this.semantic = semantic;
+  public DemoData(AuthService auth, ProfileService profiles, UserAccountRepository users) {
+    this.auth = auth; this.profiles = profiles; this.users = users;
   }
   @org.springframework.transaction.annotation.Transactional
   public void run(String... args) {
@@ -33,7 +31,6 @@ public class DemoData implements CommandLineRunner {
       users.save(user);
     }
     Long id = user.id;
-    if (semantic.available() && !contexts.hasContext(id)) contexts.save(id, null, "Что для меня важно", "Мне близки спокойные разговоры без соревнования, честность и взаимное уважение. Идеальный вечер — слушать живую музыку, гулять и обсуждать услышанное за чашкой капучино.");
     if (profiles.profileComplete(id)) return;
     profiles.saveProfile(id, new Profile(List.of(
       new Property("display_name", "Алекс", true),

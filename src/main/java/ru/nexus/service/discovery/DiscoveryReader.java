@@ -5,7 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.nexus.entity.ProfileProperty;
 import ru.nexus.repository.*;
-import ru.nexus.service.ContextService;
+
 
 /** Batch reads only. Photo bytes and grants are not needed for ranking. */
 @Component
@@ -15,7 +15,7 @@ class DiscoveryReader {
   private final ProfilePropertyRepository properties;
   private final UserInterestRepository selections;
   private final PreferenceRepository preferences;
-  private final ContextService contexts;
+  private final QuizAnswerRepository answers;
 
   Map<Long, DiscoveryProfile> profiles(Long viewer, Set<Long> excluded) {
     Map<Long, List<ProfileProperty>> fields = new HashMap<>();
@@ -32,16 +32,21 @@ class DiscoveryReader {
     for (var row : preferences.findDiscoveryPreferences()) {
       desiredGender.put(row.getUserId(), row.getInterestedIn());
     }
-    var stories = contexts.groupedContexts();
+    Map<Long, Map<String, Integer>> responses = new HashMap<>();
+    for (var answer : answers.findAll()) {
+      responses.computeIfAbsent(answer.userId, ignored -> new HashMap<>())
+          .put(answer.quizId + "/" + answer.questionId, answer.optionIndex);
+    }
     Map<Long, DiscoveryProfile> profiles = new HashMap<>();
     for (var account : users.findDiscoveryAccounts()) {
       Long id = account.getId();
-      if (!id.equals(viewer) && (excluded.contains(id) || Boolean.TRUE.equals(account.getDiscoveryHidden()))) {
+      if (!id.equals(viewer) && (excluded.contains(id) || Boolean.TRUE.equals(account.getDiscoveryHidden())
+          || !ru.nexus.entity.ReviewStatus.visible(account.getReviewStatus()))) {
         continue;
       }
       profiles.put(id, new DiscoveryProfile(id, account.getGender(), desiredGender.get(id),
           fields.getOrDefault(id, List.of()), interests.getOrDefault(id, Set.of()),
-          stories.getOrDefault(id, List.of())));
+          responses.getOrDefault(id, Map.of()), account.getReviewStatus()));
     }
     return profiles;
   }
