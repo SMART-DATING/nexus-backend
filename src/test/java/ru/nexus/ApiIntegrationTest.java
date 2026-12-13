@@ -211,13 +211,13 @@ class ApiIntegrationTest {
     var middle = register("tiers-middle");
     var low = register("tiers-low");
     var accounts = List.of(a, high, high2, middle, low);
-    double[] scores = {1, 1, .75, .50, 0};
+    double[] scores = {1, 1, .8, .50, 0};
     for (int i = 0; i < accounts.size(); i++) {
       var account = accounts.get(i);
       fill(account, "Tier " + i);
       call("PUT", "/profiles/me", account.token, withoutInterests(profile("Tier " + i, java.time.LocalDate.now().minusYears(87).toString())), 200);
       reviewed(account.id);
-      quiz(account, (int) (scores[i] * 4));
+      quiz(account, (int) (scores[i] * 10));
     }
     call("PUT", "/preferences/me", a.token, Map.of("minAge", 87, "maxAge", 87), 200);
     var all = call("GET", "/recommendations?limit=50", a.token, null, 200).path("items");
@@ -271,14 +271,14 @@ class ApiIntegrationTest {
     var localTie = register("city-local-tie");
     var localZero = register("city-local-zero");
     var accounts = List.of(owner, foreignHigh, localLow, foreignLow, localHigh, localTie, localZero);
-    double[] scores = {1, 1, .25, .50, .75, .75, 0};
+    double[] scores = {1, 1, .2, .50, .8, .8, 0};
     String[] cities = {"Москва", "Казань", "  МОСКВА  ", "Казань", "москва", "Москва", "Москва"};
     for (int i = 0; i < accounts.size(); i++) {
       var account = accounts.get(i);
       fill(account, "City " + i);
       call("PUT", "/profiles/me", account.token, cityProfile("City " + i, cities[i]), 200);
       reviewed(account.id);
-      quiz(account, (int) (scores[i] * 4));
+      quiz(account, (int) (scores[i] * 10));
     }
     call("PUT", "/preferences/me", owner.token, Map.of("minAge", 85, "maxAge", 85), 200);
     var expected = List.of(localHigh, localTie, localLow, localZero, foreignHigh, foreignLow);
@@ -459,10 +459,45 @@ class ApiIntegrationTest {
     return copy;
   }
 
+  private Map<String, Integer> choices(String id, int same) {
+    var questions = ru.nexus.service.quiz.QuizCatalog.require(id).questions();
+    var choices = new java.util.LinkedHashMap<String, Integer>();
+    for (int i = 0; i < questions.size(); i++) choices.put(questions.get(i).id(), i < same ? 0 : 1);
+    return choices;
+  }
+
   private JsonNode quiz(Account a, int same) throws Exception {
-    var choices = Map.of("evening", same >= 1 ? 0 : 1, "learn", same >= 2 ? 0 : 1,
-        "trip", same >= 3 ? 0 : 1, "share", same == 4 ? 0 : 1);
-    return call("PUT", "/quizzes/me/leisure", a.token, Map.of("answers", choices), 200);
+    return call("PUT", "/quizzes/me/leisure", a.token, Map.of("answers", choices("leisure", same)), 200);
+  }
+
+  @Autowired ru.nexus.repository.QuizAnswerRepository quizAnswers;
+
+  @Test
+  void shorterQuizRemainsAvailableForCompletionWithoutLosingOldAnswers() throws Exception {
+    var account = register("short-quiz");
+    for (String id : List.of("evening", "learn", "trip", "share")) {
+      var row = new ru.nexus.entity.QuizAnswer();
+      row.userId = account.id;
+      row.quizId = "leisure";
+      row.questionId = id;
+      row.optionIndex = 1;
+      row.updatedAt = java.time.Instant.now().minusSeconds(3600);
+      quizAnswers.saveAndFlush(row);
+    }
+    var old = call("GET", "/quizzes/me", account.token, null, 200).get(0);
+    assertTrue(old.path("completedAt").isNull());
+    assertEquals(4, old.path("answers").size());
+    var progress = call("GET", "/users/me", account.token, null, 200).path("profile").path("quizProgress");
+    assertEquals(0, progress.path("completed").asInt());
+    assertEquals("leisure", progress.path("next").path("id").asText());
+    var full = choices("leisure", 10);
+    old.path("answers").fields().forEachRemaining(e -> full.put(e.getKey(),e.getValue().asInt()));
+    var updated = call("PUT", "/quizzes/me/leisure", account.token, Map.of("answers",full), 200);
+    assertEquals(1, updated.path("completed").asInt());
+    var result = call("GET", "/quizzes/me", account.token, null, 200).get(0);
+    assertEquals(10, result.path("answers").size());
+    assertEquals(1, result.path("answers").path("evening").asInt());
+    assertEquals(0, result.path("answers").path("rain").asInt());
   }
 
   @Test
@@ -478,42 +513,45 @@ class ApiIntegrationTest {
     call("GET", "/quizzes/me", null, null, 401);
     var catalog = call("GET", "/quizzes/me", a.token, null, 200);
     assertEquals(3, catalog.size());
-    assertEquals(4, catalog.get(0).path("quiz").path("questions").size());
+    for (var test : catalog) assertEquals(10, test.path("quiz").path("questions").size());
     var incomplete = Map.of("answers", Map.of("evening",0));
     call("PUT", "/quizzes/me/leisure", a.token, incomplete, 400);
     call("PUT", "/quizzes/me/missing", a.token, incomplete, 404);
-    var progress = quiz(a,4);
+    var progress = quiz(a,10);
     assertEquals(1, progress.path("completed").asInt());
     assertEquals("social", progress.path("next").path("id").asText());
     assertTrue(java.time.Instant.parse(progress.path("next").path("availableAt").asText())
-        .isAfter(java.time.Instant.now().plus(java.time.Duration.ofDays(6))));
+        .isAfter(java.time.Instant.now().plus(java.time.Duration.ofMinutes(9))));
+    assertTrue(java.time.Instant.parse(progress.path("next").path("availableAt").asText())
+        .isBefore(java.time.Instant.now().plus(java.time.Duration.ofMinutes(11))));
     var fallback = call("GET", "/recommendations", a.token, null, 200).path("items").get(0);
     assertTrue(fallback.path("compatibilityScore").isNull());
     assertEquals("preferences", fallback.path("matchingBasis").asText());
-    quiz(b,3);
+    quiz(b,8);
     var first = call("GET", "/recommendations", a.token, null, 200).path("items").get(0);
     assertEquals("quiz", first.path("matchingBasis").asText());
-    assertEquals(3, first.path("agreedCount").asInt());
-    assertEquals(4, first.path("comparedCount").asInt());
-    assertEquals(.75, first.path("compatibilityScore").asDouble());
+    assertEquals(8, first.path("agreedCount").asInt());
+    assertEquals(10, first.path("comparedCount").asInt());
+    assertEquals(.8, first.path("compatibilityScore").asDouble());
     assertFalse(first.has("quizProgress"));
     assertFalse(first.has("answers"));
     assertFalse(call("GET","/profiles/" + a.id, b.token, null, 200).has("quizProgress"));
     assertEquals(1, quiz(b,0).path("completed").asInt());
-    call("PUT", "/quizzes/me/leisure", b.token, Map.of("answers",
-        Map.of("evening",0,"learn",0,"trip",0,"share",3)), 400);
+    var invalid = choices("leisure",10);
+    invalid.put("share", 3);
+    call("PUT", "/quizzes/me/leisure", b.token, Map.of("answers", invalid), 400);
     assertEquals(0.0, call("GET", "/recommendations", a.token, null, 200)
         .path("items").get(0).path("compatibilityScore").asDouble());
     assertEquals(1, call("GET","/users/me/data", b.token, null, 200)
         .path("quizzes").get(0).path("answers").path("evening").asInt());
     assertEquals(0, call("GET","/quizzes/me", a.token, null, 200)
         .get(0).path("answers").path("evening").asInt());
-    var social = Map.of("answers", Map.of("intro",0,"support",1,"contact",2,"talk",0));
+    var social = Map.of("answers", choices("social",10));
     for (var account : List.of(a,b)) call("PUT","/quizzes/me/social",account.token,social,200);
     assertEquals(.5, call("GET", "/recommendations", a.token, null, 200)
         .path("items").get(0).path("compatibilityScore").asDouble());
     var all = call("PUT", "/quizzes/me/rhythm", a.token,
-        Map.of("answers", Map.of("energy",1,"plans",0,"rest",1,"change",0)), 200);
+        Map.of("answers", choices("rhythm",10)), 200);
     assertEquals(3, all.path("completed").asInt());
     assertTrue(all.path("next").isNull());
   }

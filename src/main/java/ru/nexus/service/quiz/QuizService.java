@@ -32,6 +32,8 @@ public class QuizService {
         selected.put(row.questionId, row.optionIndex);
         time = row.updatedAt;
       }
+      // Keep answers from shorter editions, but offer the missing questions.
+      if (!quiz.questions().stream().allMatch(q -> selected.containsKey(q.id()))) time = null;
       return new Result(quiz, selected, time);
     }).toList();
   }
@@ -41,7 +43,7 @@ public class QuizService {
     var completed = results.stream().map(Result::completedAt).filter(Objects::nonNull).toList();
     var next = results.stream().filter(r -> r.completedAt() == null).findFirst();
     Instant available = completed.isEmpty() ? Instant.EPOCH
-        : Collections.max(completed).plus(Duration.ofDays(7));
+        : Collections.max(completed).plus(Duration.ofMinutes(10));
     return new Progress(completed.size(), next.map(r ->
         new Suggestion(r.quiz().id(), r.quiz().title(), available)).orElse(null));
   }
